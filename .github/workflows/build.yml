@@ -23,6 +23,8 @@ jobs:
           $version = [string]$project.Project.PropertyGroup.Version
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid project version" }
           "VERSION=$version" >> $env:GITHUB_ENV
+      - name: Test recursive comparison and copy
+        run: dotnet run --project tests/SyncSmoke.csproj -c Release
       - run: dotnet publish FileSyncManager.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
       - name: Name executable
         shell: pwsh
@@ -31,6 +33,7 @@ jobs:
         with:
           name: FileSyncManager-v${{ env.VERSION }}-win-x64
           path: publish/FileSyncManager_v${{ env.VERSION }}.exe
+          if-no-files-found: error
       - name: Publish versioned release
         shell: pwsh
         env:
@@ -45,3 +48,18 @@ jobs:
           }
           gh release create $tag $asset --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "File Sync Manager $tag" --generate-notes
           if ($LASTEXITCODE -ne 0) { throw "Release creation failed" }
+
+          $metadata = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag"
+          if ($LASTEXITCODE -ne 0) { throw "Could not read the published release" }
+          $release = $metadata | ConvertFrom-Json
+          $uploaded = $release.assets | Where-Object { $_.name -eq (Split-Path -Leaf $asset) }
+          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($release.draft -or $uploaded.state -ne "uploaded" -or $uploaded.digest -ne "sha256:$hash") {
+            throw "Published EXE did not match the Windows build"
+          }
+          $tagMetadata = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag"
+          if ($LASTEXITCODE -ne 0 -or ($tagMetadata | ConvertFrom-Json).object.sha -ne $env:GITHUB_SHA) {
+            throw "Release tag did not point to the Windows build commit"
+          }
+          Write-Host "Verified $($uploaded.name) ($($uploaded.size) bytes, SHA-256 $hash)"
+
