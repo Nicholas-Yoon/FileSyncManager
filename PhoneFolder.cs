@@ -1,5 +1,6 @@
 using MediaDevices;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -19,9 +20,12 @@ internal sealed class PhoneFolder : StorageFolder
     private readonly MediaDevice device;
     private readonly string root;
 
+    private static IEnumerable<MediaDevice> ConnectedDevices() =>
+        MediaDeviceManager.Instance.GetDevices() ?? Enumerable.Empty<MediaDevice>();
+
     internal static PhoneDevice[] Devices()
     {
-        return MediaDevice.GetDevices().Select(candidate =>
+        return ConnectedDevices().Select(candidate =>
         {
             using (candidate)
                 return new PhoneDevice(candidate.DeviceId, candidate.FriendlyName ?? candidate.Description ?? candidate.DeviceId);
@@ -33,7 +37,7 @@ internal sealed class PhoneFolder : StorageFolder
         MediaDevice? selected = null;
         try
         {
-            foreach (var candidate in MediaDevice.GetDevices())
+            foreach (var candidate in ConnectedDevices())
             {
                 if (selected == null && candidate.DeviceId.Equals(id, StringComparison.OrdinalIgnoreCase))
                     selected = candidate;
