@@ -26,6 +26,39 @@ jobs:
       - name: Test recursive comparison and copy
         run: dotnet run --project tests/SyncSmoke.csproj -c Release
       - run: dotnet publish FileSyncManager.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+      - name: Verify published executable icon
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $exePath = (Resolve-Path publish/FileSyncManager.exe).Path
+          $iconPath = (Resolve-Path Assets/Copy.ico).Path
+          $actual = [System.Drawing.Icon]::ExtractAssociatedIcon($exePath)
+          if ($null -eq $actual) { throw "The published executable has no icon." }
+          $expected = [System.Drawing.Icon]::new($iconPath, $actual.Width, $actual.Height)
+          $actualBitmap = $actual.ToBitmap()
+          $expectedBitmap = $expected.ToBitmap()
+          try {
+            # Compare the opaque centers of the background and both pages.
+            $points = @(
+              @{ X = 0.5; Y = 0.125 },
+              @{ X = 0.25; Y = 0.50 },
+              @{ X = 0.55; Y = 0.48 }
+            )
+            foreach ($point in $points) {
+              $x = [int][Math]::Floor($actualBitmap.Width * $point.X)
+              $y = [int][Math]::Floor($actualBitmap.Height * $point.Y)
+              if ($actualBitmap.GetPixel($x, $y).ToArgb() -ne $expectedBitmap.GetPixel($x, $y).ToArgb()) {
+                throw "The published executable icon does not match Assets/Copy.ico."
+              }
+            }
+            Write-Host "Verified the Copy icon embedded in the Windows executable."
+          }
+          finally {
+            $actualBitmap.Dispose()
+            $expectedBitmap.Dispose()
+            $actual.Dispose()
+            $expected.Dispose()
+          }
       - name: Name executable
         shell: pwsh
         run: Copy-Item publish/FileSyncManager.exe "publish/FileSyncManager_v$env:VERSION.exe"

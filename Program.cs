@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 internal sealed record StorageLocation(string Path, string? DeviceId = null, string? DeviceName = null)
 {
@@ -63,6 +64,7 @@ public class MainWindow : Window
     {
         var version = typeof(MainWindow).Assembly.GetName().Version!;
         Title = $"File Sync Manager v{version.ToString(3)}";
+        Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/Copy.ico", UriKind.Absolute));
         Width = 1000;
         Height = 700;
         MinWidth = 650;

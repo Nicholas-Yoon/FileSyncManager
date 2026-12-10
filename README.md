@@ -1,4 +1,4 @@
-# File Sync Manager v1.1.0
+# File Sync Manager v1.1.1
 
 File Sync Manager is a Windows x64 utility for one-way, selective folder copying. The GitHub release includes a self-contained EXE.
 
