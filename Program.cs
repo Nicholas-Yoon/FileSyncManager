@@ -41,7 +41,8 @@ public class MainWindow : Window
     private readonly CheckBox hash = new() { Content = "SHA-256 content comparison", Foreground = Brushes.White };
     private readonly DataGrid grid = new() { AutoGenerateColumns = false, CanUserAddRows = false };
     private readonly ObservableCollection<Entry> entries = new();
-    private readonly TextBlock status = new() { Text = "Ready" };
+    private readonly TextBlock status = new() { Text = "Ready", Foreground = Brushes.White };
+    private readonly TextBlock counts = new() { Foreground = Brushes.White, Margin = new Thickness(0, 4, 0, 4) };
     private readonly TextBox log = new()
     {
         IsReadOnly = true, AcceptsReturn = true, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Height = 100
@@ -95,6 +96,7 @@ public class MainWindow : Window
         var bottom = new StackPanel();
         DockPanel.SetDock(bottom, Dock.Bottom);
         panel.Children.Add(bottom);
+        bottom.Children.Add(counts);
         bottom.Children.Add(status);
         bottom.Children.Add(progress);
         bottom.Children.Add(log);
@@ -183,6 +185,8 @@ public class MainWindow : Window
             scanned = null;
             entries.Clear();
             status.Text = "Compare again.";
+            counts.Text = "";
+            progress.Value = 0;
         }
         copy.IsEnabled = false;
     }
@@ -274,7 +278,19 @@ public class MainWindow : Window
         CancellationToken token = operation.Token;
         compare.IsEnabled = copy.IsEnabled = source.Row.IsEnabled = target.Row.IsEnabled = grid.IsEnabled =
             hash.IsEnabled = selectAll.IsEnabled = selectNone.IsEnabled = false;
-        cancel.IsEnabled = progress.IsIndeterminate = true;
+        cancel.IsEnabled = true;
+        progress.Value = 0;
+        progress.IsIndeterminate = !copying;
+        int totalFiles = chosen.Count(e => !e.Source.IsDirectory);
+        int totalFolders = chosen.Length - totalFiles;
+        int copiedFiles = 0, copiedFolders = 0, failed = 0;
+        void ShowCopyProgress()
+        {
+            double percent = 100.0 * (copiedFiles + copiedFolders) / chosen.Length;
+            progress.Value = percent;
+            counts.Text = $"Files copied: {copiedFiles:N0} / {totalFiles:N0} | Folders: {copiedFolders:N0} / {totalFolders:N0} | Failed: {failed:N0} | Progress: {percent:F2}%";
+        }
+        if (copying) ShowCopyProgress(); else counts.Text = "";
         log.Clear();
         status.Text = copying ? "Copying…" : "Comparing…";
 
@@ -286,9 +302,15 @@ public class MainWindow : Window
                 {
                     using var input = from.Open(false);
                     using var output = to.Open(true);
-                    return SyncEngine.Copy(input, output, chosen, token, Note);
+                    return SyncEngine.Copy(input, output, chosen, token, Note, (files, folders, errors) => Dispatcher.Invoke(() =>
+                    {
+                        copiedFiles = files;
+                        copiedFolders = folders;
+                        failed = errors;
+                        ShowCopyProgress();
+                    }));
                 }, token);
-                status.Text = $"Copied {completed}/{chosen.Length}. Compare again.";
+                status.Text = $"Copied {completed}/{chosen.Length} items. Compare again.";
             }
             else
             {
@@ -307,6 +329,7 @@ public class MainWindow : Window
                 foreach (var difference in differences)
                     entries.Add(difference);
                 scanned = (from, to);
+                counts.Text = $"Files to copy: {entries.Count(e => !e.Source.IsDirectory):N0} | Empty folders: {entries.Count(e => e.Source.IsDirectory):N0}";
                 status.Text = skipped == 0 ? $"{entries.Count} differences" :
                     $"{entries.Count} differences. {skipped} scan issues, see log.";
                 SaveSettings(from, to);
