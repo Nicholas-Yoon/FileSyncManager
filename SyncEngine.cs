@@ -219,9 +219,9 @@ internal static class SyncEngine
     }
 
     internal static int Copy(StorageFolder source, StorageFolder target, Entry[] chosen,
-        CancellationToken token, Action<string> note)
+        CancellationToken token, Action<string> note, Action<int, int, int>? report = null)
     {
-        int copied = 0;
+        int copied = 0, files = 0, folders = 0, failed = 0;
         var directories = new Dictionary<string, string>(Names) { [""] = "" };
         var listings = new Dictionary<string, ILookup<string, StorageItem>>(Names);
         foreach (Entry entry in chosen)
@@ -243,12 +243,15 @@ internal static class SyncEngine
                         entry.Source.ModifiedUtc, current != null, token, note);
                 }
                 copied++;
+                if (entry.Source.IsDirectory) folders++; else files++;
                 note($"Copied: {entry.Path}");
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
+                failed++;
                 note($"{entry.Path}: {e.Message}");
             }
+            report?.Invoke(files, folders, failed);
         }
         return copied;
     }
