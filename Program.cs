@@ -348,7 +348,7 @@ public class MainWindow : Window
         {
             operation.Dispose();
             operation = null;
-            compare.IsEnabled = source.Row.IsEnabled = target.Row.IsEnabled = grid.IsEnabled = hash.IsEnabled =
+            compare.IsEnabled = source.Row.IsEnabled = target.Row.IsEnabled = grid.IsEnabled =
                 selectAll.IsEnabled = selectNone.IsEnabled = true;
             copy.IsEnabled = scanned != null && entries.Count > 0;
             cancel.IsEnabled = progress.IsIndeterminate = false;
