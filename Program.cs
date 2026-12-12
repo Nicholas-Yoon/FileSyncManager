@@ -289,7 +289,31 @@ public class MainWindow : Window
             progress.Value = percent;
             counts.Text = $"Files copied: {copiedFiles:N0} / {totalFiles:N0} | Folders: {copiedFolders:N0} / {totalFolders:N0} | Failed: {failed:N0} | Progress: {percent:F2}%";
         }
-        if (copying) ShowCopyProgress(); else counts.Text = "Scanning source files…";
+        var elapsed = new System.Diagnostics.Stopwatch();
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        int total = 0, compared = 0;
+        bool counted = false;
+        void ShowCompareProgress()
+        {
+            string time = SyncEngine.FormatElapsed(elapsed.Elapsed);
+            if (!counted)
+            {
+                counts.Text = $"Scanning source files… | Progress: — | Elapsed: {time}";
+                return;
+            }
+            double percent = total == 0 ? 100.0 : 100.0 * compared / total;
+            progress.IsIndeterminate = false;
+            progress.Value = percent;
+            counts.Text = $"Total files: {total:N0} | Compared: {compared:N0} / {total:N0} | Progress: {percent:F2}% | Elapsed: {time}";
+        }
+        if (copying) ShowCopyProgress();
+        else
+        {
+            elapsed.Start();
+            timer.Tick += (_, _) => ShowCompareProgress();
+            ShowCompareProgress();
+            timer.Start();
+        }
         log.Clear();
         status.Text = copying ? "Copying…" : "Comparing…";
 
@@ -313,14 +337,7 @@ public class MainWindow : Window
             }
             else
             {
-                int skipped = 0, total = 0, compared = 0;
-                void ShowCompareProgress()
-                {
-                    double percent = total == 0 ? 100.0 : 100.0 * compared / total;
-                    progress.IsIndeterminate = false;
-                    progress.Value = percent;
-                    counts.Text = $"Total files: {total:N0} | Compared: {compared:N0} / {total:N0} | Progress: {percent:F2}%";
-                }
+                int skipped = 0;
                 var differences = await Task.Run(() =>
                 {
                     using var input = from.Open(false);
@@ -333,6 +350,7 @@ public class MainWindow : Window
                     {
                         compared = done;
                         total = count;
+                        counted = true;
                         ShowCompareProgress();
                     }), precise);
                 }, token);
@@ -340,6 +358,8 @@ public class MainWindow : Window
                 foreach (var difference in differences)
                     entries.Add(difference);
                 scanned = (from, to);
+                elapsed.Stop();
+                timer.Stop();
                 ShowCompareProgress();
                 counts.Text += $" | New files: {entries.Count(e => e.Target == null):N0} | Changed: {entries.Count(e => e.Target != null):N0}";
                 status.Text = skipped == 0 ? $"{entries.Count} files to review" :
@@ -351,6 +371,9 @@ public class MainWindow : Window
         catch (Exception e) { status.Text = e.Message; }
         finally
         {
+            timer.Stop();
+            elapsed.Stop();
+            if (!copying && scanned == null) ShowCompareProgress();
             operation.Dispose();
             operation = null;
             compare.IsEnabled = source.Row.IsEnabled = target.Row.IsEnabled = grid.IsEnabled = hash.IsEnabled =

@@ -10,6 +10,12 @@ static void Check(bool condition, string message)
         throw new InvalidOperationException(message);
 }
 
+Check(SyncEngine.FormatElapsed(TimeSpan.Zero) == "0s", "Zero elapsed time.");
+Check(SyncEngine.FormatElapsed(TimeSpan.FromSeconds(59)) == "59s", "Seconds format.");
+Check(SyncEngine.FormatElapsed(TimeSpan.FromSeconds(60)) == "1m 00s", "Minute boundary.");
+Check(SyncEngine.FormatElapsed(TimeSpan.FromSeconds(3599)) == "59m 59s", "Minutes format.");
+Check(SyncEngine.FormatElapsed(TimeSpan.FromSeconds(3600)) == "1h 00m 00s", "Hour boundary.");
+Check(SyncEngine.FormatElapsed(TimeSpan.FromSeconds(90061)) == "25h 01m 01s", "Long duration.");
 string root = Path.Combine(Path.GetTempPath(), $"FileSyncManager-{Guid.NewGuid():N}");
 string from = Path.Combine(root, "source");
 string to = Path.Combine(root, "target");

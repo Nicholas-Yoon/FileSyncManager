@@ -124,6 +124,14 @@ internal static class SyncEngine
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
+    internal static string FormatElapsed(TimeSpan elapsed)
+    {
+        long hours = (long)elapsed.TotalHours;
+        if (hours > 0) return $"{hours}h {elapsed.Minutes:D2}m {elapsed.Seconds:D2}s";
+        if (elapsed.Minutes > 0) return $"{elapsed.Minutes}m {elapsed.Seconds:D2}s";
+        return $"{elapsed.Seconds}s";
+    }
+
     internal static bool ValidName(string name)
     {
         if (name.Length == 0 || name.EndsWith('.') || name.EndsWith(' ') ||
