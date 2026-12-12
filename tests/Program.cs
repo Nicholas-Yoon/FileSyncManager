@@ -48,6 +48,19 @@ try
         "Existing files must be excluded regardless of content.");
     Check(SyncEngine.Compare(target, source, CancellationToken.None, notices.Add).Single().Path == "keep.txt",
         "Reverse comparison must keep relative paths.");
-    Console.WriteLine("Passed new-file-only comparison, progress, relative paths and copy.");
+    progress.Clear();
+    File.SetLastWriteTimeUtc(Path.Combine(to, first), baseline);
+    var changed = SyncEngine.Compare(source, target, CancellationToken.None, notices.Add,
+        (done, total) => progress.Add((done, total)), precise: true).Single();
+    Check(changed.Path == first && changed.Status == "Changed" && !changed.Selected,
+        "SHA-256 must detect same-size, same-time changes and leave replacements unchecked.");
+    Check(progress.SequenceEqual(new[] { (0, 2), (1, 2), (2, 2) }), "Incorrect SHA-256 progress.");
+    changed.Selected = true;
+    Check(SyncEngine.Copy(source, target, new[] { changed }, CancellationToken.None, notices.Add) == 1,
+        "Selected replacement failed.");
+    Check(File.ReadAllText(Path.Combine(to, first)) == "source", "Replacement content is wrong.");
+    Check(SyncEngine.Compare(source, target, CancellationToken.None, notices.Add, precise: true).Count == 0,
+        "Identical content must be excluded.");
+    Console.WriteLine("Passed new-file-only and SHA-256 comparison, progress, relative paths and copy.");
 }
 finally { Directory.Delete(root, recursive: true); }

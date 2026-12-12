@@ -38,6 +38,7 @@ public class MainWindow : Window
     }
 
     private readonly FolderInput source = new(), target = new();
+    private readonly CheckBox hash = new() { Content = "SHA-256 content comparison", Foreground = Brushes.White };
     private readonly DataGrid grid = new() { AutoGenerateColumns = false, CanUserAddRows = false };
     private readonly ObservableCollection<Entry> entries = new();
     private readonly TextBlock status = new() { Text = "Ready", Foreground = Brushes.White };
@@ -79,6 +80,7 @@ public class MainWindow : Window
         panel.Children.Add(top);
         AddFolder(top, "Source Folder", source);
         AddFolder(top, "Target Folder", target);
+        top.Children.Add(hash);
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         top.Children.Add(buttons);
@@ -114,6 +116,8 @@ public class MainWindow : Window
         compare.Click += async (_, _) => await Run(false);
         copy.Click += async (_, _) => await Run(true);
         cancel.Click += (_, _) => operation?.Cancel();
+        hash.Checked += (_, _) => InvalidateComparison();
+        hash.Unchecked += (_, _) => InvalidateComparison();
         Closing += (_, e) =>
         {
             if (operation == null)
@@ -260,7 +264,7 @@ public class MainWindow : Window
                 status.Text = "Select items to copy.";
                 return;
             }
-            if (MessageBox.Show(this, "Copy selected new files from Source to Target?",
+            if (MessageBox.Show(this, chosen.Any(e => e.Target != null) ? "Copy selected files from Source to Target and replace selected existing files?" : "Copy selected new files from Source to Target?",
                 "Confirm", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
                 return;
         }
@@ -268,9 +272,10 @@ public class MainWindow : Window
             entries.Clear();
 
         scanned = null;
+        bool precise = hash.IsChecked == true;
         operation = new CancellationTokenSource();
         CancellationToken token = operation.Token;
-        compare.IsEnabled = copy.IsEnabled = source.Row.IsEnabled = target.Row.IsEnabled = grid.IsEnabled =
+        compare.IsEnabled = copy.IsEnabled = source.Row.IsEnabled = target.Row.IsEnabled = grid.IsEnabled = hash.IsEnabled =
             selectAll.IsEnabled = selectNone.IsEnabled = false;
         cancel.IsEnabled = true;
         progress.Value = 0;
@@ -329,16 +334,16 @@ public class MainWindow : Window
                         compared = done;
                         total = count;
                         ShowCompareProgress();
-                    }));
+                    }), precise);
                 }, token);
                 token.ThrowIfCancellationRequested();
                 foreach (var difference in differences)
                     entries.Add(difference);
                 scanned = (from, to);
                 ShowCompareProgress();
-                counts.Text += $" | New files: {entries.Count:N0}";
-                status.Text = skipped == 0 ? $"{entries.Count} new files" :
-                    $"{entries.Count} new files. {skipped} scan issues, see log.";
+                counts.Text += $" | New files: {entries.Count(e => e.Target == null):N0} | Changed: {entries.Count(e => e.Target != null):N0}";
+                status.Text = skipped == 0 ? $"{entries.Count} files to review" :
+                    $"{entries.Count} files to review. {skipped} scan issues, see log.";
                 SaveSettings(from, to);
             }
         }
@@ -348,7 +353,7 @@ public class MainWindow : Window
         {
             operation.Dispose();
             operation = null;
-            compare.IsEnabled = source.Row.IsEnabled = target.Row.IsEnabled = grid.IsEnabled =
+            compare.IsEnabled = source.Row.IsEnabled = target.Row.IsEnabled = grid.IsEnabled = hash.IsEnabled =
                 selectAll.IsEnabled = selectNone.IsEnabled = true;
             copy.IsEnabled = scanned != null && entries.Count > 0;
             cancel.IsEnabled = progress.IsIndeterminate = false;

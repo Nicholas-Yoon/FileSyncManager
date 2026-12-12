@@ -137,7 +137,7 @@ internal static class SyncEngine
     }
 
     internal static List<Entry> Compare(StorageFolder source, StorageFolder target,
-        CancellationToken token, Action<string> note, Action<int, int>? report = null)
+        CancellationToken token, Action<string> note, Action<int, int>? report = null, bool precise = false)
     {
         var result = new List<Entry>();
         var files = new List<(string Path, StorageItem Item, bool Valid)>();
@@ -202,6 +202,10 @@ internal static class SyncEngine
                 if (match == null)
                     result.Add(new Entry { Path = file.Path, SourcePath = file.Path,
                         Source = file.Item, Status = "New", Selected = true });
+                else if (precise && (file.Item.Size != match.Size ||
+                    !Digest(source, file.Path, token).SequenceEqual(Digest(target, Path.Combine(parent!, match.Name), token))))
+                    result.Add(new Entry { Path = file.Path, SourcePath = file.Path,
+                        Source = file.Item, Target = match, Status = "Changed", Selected = false });
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
