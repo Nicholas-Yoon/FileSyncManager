@@ -38,7 +38,6 @@ public class MainWindow : Window
     }
 
     private readonly FolderInput source = new(), target = new();
-    private readonly CheckBox hash = new() { Content = "SHA-256 content comparison", Foreground = Brushes.White };
     private readonly DataGrid grid = new() { AutoGenerateColumns = false, CanUserAddRows = false };
     private readonly ObservableCollection<Entry> entries = new();
     private readonly TextBlock status = new() { Text = "Ready", Foreground = Brushes.White };
@@ -80,7 +79,6 @@ public class MainWindow : Window
         panel.Children.Add(top);
         AddFolder(top, "Source Folder", source);
         AddFolder(top, "Target Folder", target);
-        top.Children.Add(hash);
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         top.Children.Add(buttons);
@@ -116,8 +114,6 @@ public class MainWindow : Window
         compare.Click += async (_, _) => await Run(false);
         copy.Click += async (_, _) => await Run(true);
         cancel.Click += (_, _) => operation?.Cancel();
-        hash.Checked += (_, _) => InvalidateComparison();
-        hash.Unchecked += (_, _) => InvalidateComparison();
         Closing += (_, e) =>
         {
             if (operation == null)
@@ -141,8 +137,8 @@ public class MainWindow : Window
     {
         top.Children.Add(new TextBlock { Text = title });
         top.Children.Add(input.Row);
-        var phone = new Button { Content = "Browse phone…", Width = 110 };
-        var pc = new Button { Content = "Browse PC…", Width = 95, Margin = new Thickness(0, 0, 4, 0) };
+        var phone = new Button { Content = "Phone", Width = 110 };
+        var pc = new Button { Content = "PC", Width = 95, Margin = new Thickness(0, 0, 4, 0) };
         foreach (var button in new[] { phone, pc })
         {
             DockPanel.SetDock(button, Dock.Right);
@@ -264,7 +260,7 @@ public class MainWindow : Window
                 status.Text = "Select items to copy.";
                 return;
             }
-            if (MessageBox.Show(this, "Copy selected items and replace any selected existing files?",
+            if (MessageBox.Show(this, "Copy selected new files from Source to Target?",
                 "Confirm", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
                 return;
         }
@@ -272,12 +268,10 @@ public class MainWindow : Window
             entries.Clear();
 
         scanned = null;
-        bool precise = hash.IsChecked == true;
-        bool phoneInvolved = from.DeviceId != null || to.DeviceId != null;
         operation = new CancellationTokenSource();
         CancellationToken token = operation.Token;
         compare.IsEnabled = copy.IsEnabled = source.Row.IsEnabled = target.Row.IsEnabled = grid.IsEnabled =
-            hash.IsEnabled = selectAll.IsEnabled = selectNone.IsEnabled = false;
+            selectAll.IsEnabled = selectNone.IsEnabled = false;
         cancel.IsEnabled = true;
         progress.Value = 0;
         progress.IsIndeterminate = !copying;
@@ -290,7 +284,7 @@ public class MainWindow : Window
             progress.Value = percent;
             counts.Text = $"Files copied: {copiedFiles:N0} / {totalFiles:N0} | Folders: {copiedFolders:N0} / {totalFolders:N0} | Failed: {failed:N0} | Progress: {percent:F2}%";
         }
-        if (copying) ShowCopyProgress(); else counts.Text = "";
+        if (copying) ShowCopyProgress(); else counts.Text = "Scanning source files…";
         log.Clear();
         status.Text = copying ? "Copying…" : "Comparing…";
 
@@ -314,24 +308,37 @@ public class MainWindow : Window
             }
             else
             {
-                int skipped = 0;
+                int skipped = 0, total = 0, compared = 0;
+                void ShowCompareProgress()
+                {
+                    double percent = total == 0 ? 100.0 : 100.0 * compared / total;
+                    progress.IsIndeterminate = false;
+                    progress.Value = percent;
+                    counts.Text = $"Total files: {total:N0} | Compared: {compared:N0} / {total:N0} | Progress: {percent:F2}%";
+                }
                 var differences = await Task.Run(() =>
                 {
                     using var input = from.Open(false);
                     using var output = to.Open(false);
-                    return SyncEngine.Compare(input, output, precise, phoneInvolved, token, message =>
+                    return SyncEngine.Compare(input, output, token, message =>
                     {
                         skipped++;
                         Note(message);
-                    });
+                    }, (done, count) => Dispatcher.Invoke(() =>
+                    {
+                        compared = done;
+                        total = count;
+                        ShowCompareProgress();
+                    }));
                 }, token);
                 token.ThrowIfCancellationRequested();
                 foreach (var difference in differences)
                     entries.Add(difference);
                 scanned = (from, to);
-                counts.Text = $"Files to copy: {entries.Count(e => !e.Source.IsDirectory):N0} | Empty folders: {entries.Count(e => e.Source.IsDirectory):N0}";
-                status.Text = skipped == 0 ? $"{entries.Count} differences" :
-                    $"{entries.Count} differences. {skipped} scan issues, see log.";
+                ShowCompareProgress();
+                counts.Text += $" | New files: {entries.Count:N0}";
+                status.Text = skipped == 0 ? $"{entries.Count} new files" :
+                    $"{entries.Count} new files. {skipped} scan issues, see log.";
                 SaveSettings(from, to);
             }
         }

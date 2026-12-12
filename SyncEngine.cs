@@ -137,82 +137,79 @@ internal static class SyncEngine
     }
 
     internal static List<Entry> Compare(StorageFolder source, StorageFolder target,
-        bool precise, bool phoneInvolved, CancellationToken token, Action<string> note)
+        CancellationToken token, Action<string> note, Action<int, int>? report = null)
     {
         var result = new List<Entry>();
-        var pending = new Stack<(string Source, string Display, string? Target, StorageItem? Folder)>();
-        pending.Push(("", "", "", null));
-        while (pending.TryPop(out var folder))
+        var files = new List<(string Path, StorageItem Item, bool Valid)>();
+        var pending = new Stack<string>();
+        pending.Push("");
+        while (pending.TryPop(out string? folder))
         {
             token.ThrowIfCancellationRequested();
             try
             {
-                StorageItem[] children = source.List(folder.Source);
-                if (children.Length == 0 && folder.Folder != null && folder.Target == null)
-                {
-                    result.Add(new Entry
-                    {
-                        Path = folder.Display, SourcePath = folder.Source, Source = folder.Folder,
-                        Status = "New empty folder", Selected = true
-                    });
-                }
-                var targets = (folder.Target == null ? Array.Empty<StorageItem>() : target.List(folder.Target))
-                    .ToLookup(item => item.Name, Names);
-                foreach (var group in children.GroupBy(item => item.Name, Names))
+                foreach (var group in source.List(folder).GroupBy(item => item.Name, Names))
                 {
                     token.ThrowIfCancellationRequested();
-                    var item = group.First();
-                    string relative = folder.Display.Length == 0 ? item.Name : $"{folder.Display}\\{item.Name}";
-                    try
+                    var items = group.ToArray();
+                    foreach (var item in items)
                     {
-                        if (!ValidName(item.Name) || group.Skip(1).Any())
-                            throw new IOException("Unsupported or ambiguous source name.");
-                        if (item.IsReparsePoint)
-                            throw new IOException("Source is a reparse point.");
-                        var matches = targets[item.Name];
-                        StorageItem? match = matches.FirstOrDefault();
-                        if (matches.Skip(1).Any() || (match != null &&
-                            (match.IsDirectory != item.IsDirectory || match.IsReparsePoint)))
-                            throw new IOException("Target has a conflicting item.");
-                        relative = Path.Combine(folder.Display, item.Name);
-                        string readPath = Path.Combine(folder.Source, item.Name);
-                        string? targetPath = match == null ? null : Path.Combine(folder.Target!, match.Name);
-                        if (item.IsDirectory)
-                        {
-                            pending.Push((readPath, relative, targetPath, item));
-                            continue;
-                        }
-                        if (match != null && item.Size == match.Size)
-                        {
-                            bool same;
-                            if (precise)
-                                same = Digest(source, readPath, token).SequenceEqual(Digest(target, targetPath!, token));
-                            else if (phoneInvolved && (item.ModifiedUtc == null || match.ModifiedUtc == null))
-                                same = false;
-                            else if (phoneInvolved)
-                                same = (item.ModifiedUtc!.Value - match.ModifiedUtc!.Value).Duration() <= TimeSpan.FromSeconds(2);
-                            else
-                                same = item.ModifiedUtc == match.ModifiedUtc;
-                            if (same)
-                                continue;
-                        }
-                        bool newer = item.ModifiedUtc.HasValue && match?.ModifiedUtc > item.ModifiedUtc;
-                        result.Add(new Entry
-                        {
-                            Path = relative, SourcePath = readPath, Source = item, Target = match,
-                            Status = match == null ? "New" : newer ? "Target newer" : "Changed",
-                            Selected = !newer
-                        });
-                    }
-                    catch (Exception e) when (e is not OperationCanceledException)
-                    {
-                        note($"{relative}: {e.Message}");
+                        string path = Path.Combine(folder, item.Name);
+                        bool valid = ValidName(item.Name) && items.Length == 1 && !item.IsReparsePoint;
+                        if (!valid)
+                            note($"{path}: Unsupported, ambiguous or reparse-point source item.");
+                        if (!item.IsDirectory)
+                            files.Add((path, item, valid));
+                        else if (valid)
+                            pending.Push(path);
                     }
                 }
             }
-            catch (Exception e) when (e is not OperationCanceledException && folder.Folder != null)
+            catch (Exception e) when (e is not OperationCanceledException && folder.Length != 0)
             {
-                note($"{folder.Display}: {e.Message}");
+                note($"{folder}: {e.Message}");
+            }
+        }
+
+        var listings = new Dictionary<string, ILookup<string, StorageItem>>(Names);
+        var directories = new Dictionary<string, string?>(Names) { [""] = "" };
+        string? ResolveTarget(string relative)
+        {
+            if (directories.TryGetValue(relative, out var cached))
+                return cached;
+            string? parent = ResolveTarget(Path.GetDirectoryName(relative)!);
+            if (parent == null)
+                return directories[relative] = null;
+            var match = Match(target, parent, Path.GetFileName(relative), listings);
+            if (match is { IsDirectory: false })
+                throw new IOException($"Target contains a file at {relative}.");
+            return directories[relative] = match == null ? null : Path.Combine(parent, match.Name);
+        }
+
+        int done = 0;
+        report?.Invoke(done, files.Count);
+        foreach (var file in files)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                if (!file.Valid)
+                    continue;
+                string? parent = ResolveTarget(Path.GetDirectoryName(file.Path)!);
+                var match = parent == null ? null : Match(target, parent, file.Item.Name, listings);
+                if (match is { IsDirectory: true })
+                    throw new IOException("Target has a conflicting directory.");
+                if (match == null)
+                    result.Add(new Entry { Path = file.Path, SourcePath = file.Path,
+                        Source = file.Item, Status = "New", Selected = true });
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                note($"{file.Path}: {e.Message}");
+            }
+            finally
+            {
+                report?.Invoke(++done, files.Count);
             }
         }
         return result;

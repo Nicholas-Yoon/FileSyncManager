@@ -32,33 +32,22 @@ try
 
     using var source = new LocalFolder(from);
     using var target = new LocalFolder(to);
-    List<Entry> differences = SyncEngine.Compare(source, target, false, false, CancellationToken.None, notices.Add);
-    Check(differences.Count == 3 && notices.Count == 0, "Expected two file differences and one empty folder.");
-    var newer = differences.Single(entry => entry.Path == first);
-    Check(newer.Status == "Target newer" && !newer.Selected, "Newer targets must start unchecked.");
-    Check(differences.Single(entry => entry.Path == empty).Source.IsDirectory, "Empty folder was not listed.");
-    Check(SyncEngine.Copy(source, target, differences.Where(entry => entry.Selected).ToArray(),
-        CancellationToken.None, notices.Add) == 2, "Selected items were not copied.");
+    var progress = new List<(int Done, int Total)>();
+    List<Entry> differences = SyncEngine.Compare(source, target, CancellationToken.None, notices.Add,
+        (done, total) => progress.Add((done, total)));
+    Check(differences.Count == 1 && differences[0].Path == second && notices.Count == 0,
+        "Only missing source files should be listed.");
+    Check(progress.SequenceEqual(new[] { (0, 2), (1, 2), (2, 2) }), "Incorrect comparison progress.");
+    Check(SyncEngine.Copy(source, target, differences.ToArray(), CancellationToken.None, notices.Add) == 1,
+        "New file was not copied.");
     Check(File.ReadAllText(Path.Combine(to, second)) == "sibling", "Relative path was not preserved.");
-    Check(File.ReadAllText(Path.Combine(to, first)) == "target", "Unchecked item was overwritten.");
-    Check(Directory.Exists(Path.Combine(to, empty)), "Nested empty folder was not copied.");
+    Check(File.ReadAllText(Path.Combine(to, first)) == "target", "Existing file was overwritten.");
+    Check(!Directory.Exists(Path.Combine(to, empty)), "Empty folder should not be copied.");
     Check(File.ReadAllText(Path.Combine(to, "keep.txt")) == "keep", "Target-only file was altered.");
-
-    File.SetLastWriteTimeUtc(Path.Combine(to, first), baseline);
-    Check(SyncEngine.Compare(source, target, false, false, CancellationToken.None, notices.Add).Count == 0,
-        "Fast mode must treat matching size and timestamp as identical.");
-    Entry changed = SyncEngine.Compare(source, target, true, false, CancellationToken.None, notices.Add).Single();
-    Check(changed.Path == first, "SHA-256 must detect a same-size content difference.");
-    Check(SyncEngine.Copy(source, target, new[] { changed }, CancellationToken.None, notices.Add) == 1,
-        "Selected replacement was not copied.");
-    Check(File.ReadAllText(Path.Combine(to, first)) == "source", "Replacement content is wrong.");
-    Check(File.GetLastWriteTimeUtc(Path.Combine(to, first)) == baseline, "Local timestamp changed.");
-    Check(SyncEngine.Compare(target, source, true, false, CancellationToken.None, notices.Add)
-        .Single().Path == "keep.txt", "Reverse comparison must keep relative paths.");
-
-    File.SetLastWriteTimeUtc(Path.Combine(to, first), baseline.AddSeconds(1));
-    Check(SyncEngine.Compare(source, target, false, true, CancellationToken.None, notices.Add).Count == 0,
-        "Phone comparison must account for timestamp rounding.");
-    Console.WriteLine("Passed recursive comparison, relative paths, empty folders, selection, replacement, SHA-256 and MTP timestamp tolerance.");
+    Check(SyncEngine.Compare(source, target, CancellationToken.None, notices.Add).Count == 0,
+        "Existing files must be excluded regardless of content.");
+    Check(SyncEngine.Compare(target, source, CancellationToken.None, notices.Add).Single().Path == "keep.txt",
+        "Reverse comparison must keep relative paths.");
+    Console.WriteLine("Passed new-file-only comparison, progress, relative paths and copy.");
 }
 finally { Directory.Delete(root, recursive: true); }
